@@ -1099,12 +1099,15 @@ export class InteractiveMode {
 		}
 
 		const source = sourceInfo?.source ?? "";
-		const npmMatch = fullPath.match(/node_modules\/(@?[^/]+(?:\/[^/]+)?)\/(.*)/);
+		// Normalize backslashes to forward slashes so the node_modules/git regexes
+		// below match on Windows, where path segments are separated by `\`.
+		const posixPath = fullPath.replace(/\\/g, "/");
+		const npmMatch = posixPath.match(/node_modules\/(@?[^/]+(?:\/[^/]+)?)\/(.*)/);
 		if (npmMatch && source.startsWith("npm:")) {
 			return npmMatch[2];
 		}
 
-		const gitMatch = fullPath.match(/git\/[^/]+\/[^/]+\/(.*)/);
+		const gitMatch = posixPath.match(/git\/[^/]+\/[^/]+\/(.*)/);
 		if (gitMatch && source.startsWith("git:")) {
 			return gitMatch[1];
 		}
@@ -1146,15 +1149,56 @@ export class InteractiveMode {
 			return this.getCompactPathLabel(resourcePath, sourceInfo);
 		}
 
-		const shortPath = this.getShortPath(resourcePath, sourceInfo).replace(/\\/g, "/");
-		const packagePath = shortPath.startsWith("extensions/") ? shortPath.slice("extensions/".length) : shortPath;
+		// Derive the actual package name and package-relative path from the resource
+		// path. When an npm extension lives in a different package than
+		// sourceInfo.source (e.g. hoisted/sibling deps at the npm root, or bundled
+		// deps in a nested node_modules), labeling by the actual package makes each
+		// entry identifiable instead of collapsing to the referencing package.
+		// For git sources, sourceLabel already identifies the repo correctly.
+		const { label, packagePath } = this.getPackageRelativePath(resourcePath, sourceInfo, sourceLabel);
+
 		const parsedPath = path.posix.parse(packagePath);
 
 		if (parsedPath.name === "index") {
-			return !parsedPath.dir || parsedPath.dir === "." ? sourceLabel : `${sourceLabel}:${parsedPath.dir}`;
+			return !parsedPath.dir || parsedPath.dir === "." ? label : `${label}:${parsedPath.dir}`;
 		}
 
-		return `${sourceLabel}:${packagePath}`;
+		return `${label}:${packagePath}`;
+	}
+
+	/**
+	 * Extract the actual package name and the path relative to that package from a
+	 * resource path. For npm sources, derives the label from the last
+	 * node_modules/<pkg>/ segment in the path (the package the file actually lives
+	 * in), so hoisted/sibling or bundled extensions are labeled correctly. For git
+	 * and unrecognized sources, falls back to sourceLabel.
+	 */
+	private getPackageRelativePath(
+		resourcePath: string,
+		sourceInfo: SourceInfo | undefined,
+		sourceLabel: string,
+	): { label: string; packagePath: string } {
+		const posixPath = resourcePath.replace(/\\/g, "/");
+		const npmSource = sourceInfo?.source;
+		if (npmSource?.startsWith("npm:")) {
+			// Match the LAST node_modules/<pkg>/ segment — the package the file actually
+			// lives in (handles both flat-hoisted and nested-bundled layouts).
+			// Uses a scoped-package-aware pattern that does not consume subdirectories.
+			const npmMatches = [...posixPath.matchAll(/node_modules\/((?:@[^/]+\/)?[^/]+)\//g)];
+			if (npmMatches.length > 0) {
+				const last = npmMatches[npmMatches.length - 1]!;
+				const actualPackage = last[1]!;
+				const afterPackage = posixPath.slice(last.index! + `node_modules/${actualPackage}/`.length);
+				const packagePath = afterPackage.startsWith("extensions/")
+					? afterPackage.slice("extensions/".length)
+					: afterPackage;
+				return { label: actualPackage, packagePath };
+			}
+		}
+		// Fall back: use getShortPath (baseDir-relative) with the source label.
+		const shortPath = this.getShortPath(resourcePath, sourceInfo).replace(/\\/g, "/");
+		const fallbackPath = shortPath.startsWith("extensions/") ? shortPath.slice("extensions/".length) : shortPath;
+		return { label: sourceLabel, packagePath: fallbackPath };
 	}
 
 	private getCompactDisplayPathSegments(resourcePath: string): string[] {

@@ -540,6 +540,8 @@ describe("InteractiveMode.showLoadedResources", () => {
 				(InteractiveMode as any).prototype.getCompactPathLabel.call(fakeThis, p, sourceInfo),
 			getCompactPackageSourceLabel: (sourceInfo?: SourceInfo) =>
 				(InteractiveMode as any).prototype.getCompactPackageSourceLabel.call(fakeThis, sourceInfo),
+			getPackageRelativePath: (p: string, sourceInfo: SourceInfo, sourceLabel: string) =>
+				(InteractiveMode as any).prototype.getPackageRelativePath.call(fakeThis, p, sourceInfo, sourceLabel),
 			getCompactExtensionLabel: (p: string, sourceInfo?: SourceInfo) =>
 				(InteractiveMode as any).prototype.getCompactExtensionLabel.call(fakeThis, p, sourceInfo),
 			getCompactDisplayPathSegments: (p: string) =>
